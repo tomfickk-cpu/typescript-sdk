@@ -108,6 +108,14 @@ export function tokenHandler({ provider, rateLimit: rateLimitConfig }: TokenHand
                         }
                     }
 
+                    // RFC 6749 §4.1.3: when the authorization request carried a
+                    // redirect_uri, the token request's redirect_uri is REQUIRED
+                    // and must be identical.
+                    const expectedRedirectUri = await provider.redirectUriForAuthorizationCode?.(client, code);
+                    if (expectedRedirectUri !== undefined && expectedRedirectUri !== redirect_uri) {
+                        throw new InvalidGrantError('redirect_uri does not match the authorization request');
+                    }
+
                     // Passes the code_verifier to the provider if PKCE validation didn't occur locally
                     const tokens = await provider.exchangeAuthorizationCode(
                         client,

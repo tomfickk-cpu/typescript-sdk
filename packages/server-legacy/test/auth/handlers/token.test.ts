@@ -291,6 +291,74 @@ describe('Token Handler', () => {
             expect(response.body.id_token).toBe('mock_id_token');
         });
 
+        it('accepts a redirect_uri identical to the authorization request', async () => {
+            mockProvider.redirectUriForAuthorizationCode = async () => 'https://example.com/callback';
+
+            const response = await supertest(app).post('/token').type('form').send({
+                client_id: 'valid-client',
+                client_secret: 'valid-secret',
+                grant_type: 'authorization_code',
+                code: 'valid_code',
+                code_verifier: 'valid_verifier',
+                redirect_uri: 'https://example.com/callback'
+            });
+
+            expect(response.status).toBe(200);
+            expect(response.body.access_token).toBe('mock_access_token');
+        });
+
+        it('rejects a redirect_uri that differs from the authorization request', async () => {
+            mockProvider.redirectUriForAuthorizationCode = async () => 'https://example.com/callback';
+            const mockExchangeCode = vi.spyOn(mockProvider, 'exchangeAuthorizationCode');
+
+            const response = await supertest(app).post('/token').type('form').send({
+                client_id: 'valid-client',
+                client_secret: 'valid-secret',
+                grant_type: 'authorization_code',
+                code: 'valid_code',
+                code_verifier: 'valid_verifier',
+                redirect_uri: 'https://attacker.example.com/callback'
+            });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toBe('invalid_grant');
+            expect(response.body.error_description).toContain('redirect_uri');
+            expect(mockExchangeCode).not.toHaveBeenCalled();
+        });
+
+        it('rejects a missing redirect_uri when the authorization request carried one', async () => {
+            mockProvider.redirectUriForAuthorizationCode = async () => 'https://example.com/callback';
+            const mockExchangeCode = vi.spyOn(mockProvider, 'exchangeAuthorizationCode');
+
+            const response = await supertest(app).post('/token').type('form').send({
+                client_id: 'valid-client',
+                client_secret: 'valid-secret',
+                grant_type: 'authorization_code',
+                code: 'valid_code',
+                code_verifier: 'valid_verifier'
+            });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toBe('invalid_grant');
+            expect(response.body.error_description).toContain('redirect_uri');
+            expect(mockExchangeCode).not.toHaveBeenCalled();
+        });
+
+        it('skips the redirect_uri check when the provider does not track it', async () => {
+            // No redirectUriForAuthorizationCode on the mock provider: a token
+            // request carrying any redirect_uri still reaches the exchange.
+            const response = await supertest(app).post('/token').type('form').send({
+                client_id: 'valid-client',
+                client_secret: 'valid-secret',
+                grant_type: 'authorization_code',
+                code: 'valid_code',
+                code_verifier: 'valid_verifier',
+                redirect_uri: 'https://example.com/callback'
+            });
+
+            expect(response.status).toBe(200);
+        });
+
         it('passes through code verifier when using proxy provider', async () => {
             const originalFetch = global.fetch;
 

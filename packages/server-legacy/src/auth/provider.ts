@@ -53,6 +53,20 @@ export interface OAuthServerProvider {
     challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string>;
 
     /**
+     * Returns the `redirect_uri` recorded for the authorization code when the
+     * authorization request was accepted, if the implementation tracks it.
+     *
+     * When provided, the bundled `tokenHandler` enforces RFC 6749 §4.1.3: a
+     * token request carrying a `redirect_uri` that differs from the one used at
+     * authorize time is rejected with `invalid_grant`, as is a request that omits
+     * `redirect_uri` when one was recorded. Returning `undefined` (or not
+     * implementing the method) skips the check — appropriate when the upstream
+     * authorization server already validates the binding (e.g.
+     * `ProxyOAuthServerProvider`).
+     */
+    redirectUriForAuthorizationCode?(client: OAuthClientInformationFull, authorizationCode: string): Promise<string | undefined>;
+
+    /**
      * Exchanges an authorization code for an access token.
      */
     exchangeAuthorizationCode(
