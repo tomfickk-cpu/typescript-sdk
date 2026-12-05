@@ -50,10 +50,19 @@ describe('request() abort-reason passthrough', () => {
         await expect(protocol.request({ method: 'ping' }, { signal: controller.signal })).rejects.toBe(reason);
     });
 
-    it('wraps a non-SdkError abort reason in SdkError(RequestTimeout)', async () => {
+    it('rethrows an Error abort reason as-is so cancellation is distinguishable from a timeout (#2165)', async () => {
+        const protocol = await connectedProtocol();
+        const reason = new Error('plain');
+        const controller = new AbortController();
+        controller.abort(reason);
+
+        await expect(protocol.request({ method: 'ping' }, { signal: controller.signal })).rejects.toBe(reason);
+    });
+
+    it('surfaces a non-Error abort reason as an AbortError DOMException (#2165)', async () => {
         const protocol = await connectedProtocol();
         const controller = new AbortController();
-        controller.abort(new Error('plain'));
+        controller.abort('user hit stop');
 
         const rejection = await protocol.request({ method: 'ping' }, { signal: controller.signal }).then(
             () => {
@@ -61,7 +70,23 @@ describe('request() abort-reason passthrough', () => {
             },
             (e: unknown) => e
         );
-        expect(rejection).toBeInstanceOf(SdkError);
-        expect((rejection as SdkError).code).toBe(SdkErrorCode.RequestTimeout);
+        expect(rejection).toBeInstanceOf(DOMException);
+        expect((rejection as DOMException).name).toBe('AbortError');
+        expect((rejection as DOMException).message).toBe('user hit stop');
+    });
+
+    it('default AbortController.abort() reason (DOMException AbortError) passes through', async () => {
+        const protocol = await connectedProtocol();
+        const controller = new AbortController();
+        controller.abort();
+
+        const rejection = await protocol.request({ method: 'ping' }, { signal: controller.signal }).then(
+            () => {
+                throw new Error('request unexpectedly resolved');
+            },
+            (e: unknown) => e
+        );
+        expect((rejection as DOMException).name).toBe('AbortError');
+        expect(rejection).not.toBeInstanceOf(SdkError);
     });
 });

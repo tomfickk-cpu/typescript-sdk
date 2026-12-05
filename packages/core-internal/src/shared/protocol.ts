@@ -1524,14 +1524,14 @@ export abstract class Protocol<ContextT extends BaseContext> {
             }
 
             // An already-aborted caller signal must surface the same way an
-            // in-flight abort does (`SdkError(RequestTimeout, reason)` via
-            // `cancel()` below). Bare `throwIfAborted()` would propagate the
-            // raw `signal.reason` instead, so callers that introduce an async
-            // hop before `request()` (e.g. a cache freshness check) would see
-            // a different rejection type depending on where the abort lands.
+            // in-flight abort does (the abort `reason` or an `AbortError`
+            // via `errorForRequestSettle()` below). Bare `throwIfAborted()`
+            // would propagate the raw `signal.reason` instead, so callers
+            // that introduce an async hop before `request()` (e.g. a cache
+            // freshness check) would see a different rejection type depending
+            // on where the abort lands.
             if (options?.signal?.aborted) {
-                const reason = options.signal.reason;
-                throw reason instanceof SdkError ? reason : new SdkError(SdkErrorCode.RequestTimeout, String(reason));
+                throw errorForRequestSettle(options.signal.reason, 'cancelled');
             }
 
             // Spec basic/patterns/cancellation §Transport-Specific (2026-07-28):
@@ -1612,9 +1612,28 @@ export abstract class Protocol<ContextT extends BaseContext> {
                     requestAbort.abort();
                 }
 
-                // Wrap the reason in an SdkError if it isn't already
-                const error = reason instanceof SdkError ? reason : new SdkError(SdkErrorCode.RequestTimeout, String(reason));
-                reject(error);
+                // Settle with an error that distinguishes cancellation from
+                // timeout — callers must be able to tell a deliberate abort
+                // apart from a real RequestTimeout (#2165).
+                reject(errorForRequestSettle(reason, outcome));
+            };
+
+            // A real timeout settles as `SdkError(RequestTimeout)`; a
+            // deliberate abort settles as the abort `reason` itself when it's
+            // already an `Error` (e.g. the `DOMException` produced by
+            // `controller.abort()`), otherwise as an `AbortError` — matching
+            // the contract documented on `RequestOptions.signal`.
+            const errorForRequestSettle = (reason: unknown, outcome: 'timeout' | 'cancelled'): Error => {
+                if (reason instanceof SdkError) {
+                    return reason;
+                }
+                if (outcome === 'timeout') {
+                    return new SdkError(SdkErrorCode.RequestTimeout, String(reason));
+                }
+                if (reason instanceof Error) {
+                    return reason;
+                }
+                return new DOMException(reason === undefined ? 'Request cancelled' : String(reason), 'AbortError');
             };
 
             this._responseHandlers.set(messageId, response => {

@@ -1880,13 +1880,15 @@ export class Client extends Protocol<ClientContext> {
         const hit = await this._cache.read(method, params).catch(error => void this._reportStoreError(error));
         if (hit !== undefined) {
             // A pre-aborted caller signal must reject the same way it would on
-            // the wire path (`Protocol.request()` wraps an already-aborted
-            // signal as `SdkError(RequestTimeout, reason)`); without this guard
-            // a cache hit would resolve successfully and silently swallow the
-            // abort.
+            // the wire path (`Protocol.request()` surfaces an already-aborted
+            // signal as the abort `reason`, or an `AbortError` when the reason
+            // isn't an `Error`); without this guard a cache hit would resolve
+            // successfully and silently swallow the abort.
             if (options?.signal?.aborted) {
                 const reason = options.signal.reason;
-                throw reason instanceof SdkError ? reason : new SdkError(SdkErrorCode.RequestTimeout, String(reason));
+                throw reason instanceof Error
+                    ? reason
+                    : new DOMException(reason === undefined ? 'Request cancelled' : String(reason), 'AbortError');
             }
             return hit.value as R;
         }
@@ -2050,12 +2052,14 @@ export class Client extends Protocol<ClientContext> {
 
         // Honor RequestOptions.signal exactly as request() does: an
         // already-aborted signal rejects synchronously before any setup, and
-        // the rejection is the same `SdkError(RequestTimeout, reason)` wrap
-        // request() / `_serveFromCache` apply (unless `reason` is already an
-        // SdkError — preserved verbatim).
+        // the rejection is the same abort-`reason`/`AbortError` settle that
+        // request() / `_serveFromCache` apply (an `Error` reason — including
+        // `SdkError` — is preserved verbatim).
         if (options?.signal?.aborted) {
             const reason = options.signal.reason;
-            throw reason instanceof SdkError ? reason : new SdkError(SdkErrorCode.RequestTimeout, String(reason));
+            throw reason instanceof Error
+                ? reason
+                : new DOMException(reason === undefined ? 'Request cancelled' : String(reason), 'AbortError');
         }
 
         const requestAbort = new AbortController();
